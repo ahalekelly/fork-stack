@@ -47,7 +47,12 @@ class TimerTests(unittest.TestCase):
         self.attempt = 1
         self.reruns = []
 
+        self.dispatches = []
+
         def capture(runner, *args, cwd=None):
+            if args[:3] == ("gh", "workflow", "run"):
+                self.dispatches.append(args)
+                return ""
             if args[:3] == ("gh", "run", "list"):
                 self.check("release run")
                 return json.dumps(self.runs)
@@ -91,6 +96,41 @@ class TimerTests(unittest.TestCase):
             runner.watch_release(runner.commit("origin/main"))
 
         return make_runner(self.root, self.events).timer(run)
+
+    def test_an_old_release_is_refreshed_once_and_the_new_run_reported(self):
+        def run(runner):
+            runner.watch_release(runner.commit("origin/main"))
+            runner.refresh_release(timedelta(days=60))
+
+        timer = lambda: make_runner(self.root, self.events).timer(run)
+        built = (NOW - timedelta(days=59)).isoformat()
+        self.runs = [{"databaseId": 7, "status": "completed", "conclusion": "success", "url": "u",
+                      "createdAt": built, "updatedAt": built}]
+        timer()
+        self.assertEqual(self.dispatches, [])
+        self.now += timedelta(days=2)
+        timer()
+        self.assertEqual(self.dispatches, [("gh", "workflow", "run", "Release", "-R", "example/fork", "--ref", "main")])
+        # Until GitHub lists the dispatched run, the old one does not count.
+        self.now += timedelta(minutes=10)
+        timer()
+        self.assertEqual((len(self.dispatches), self.events, self.state().get("release_checked")), (1, [], None))
+        started = self.now.isoformat()
+        self.runs = [{"databaseId": 8, "status": "completed", "conclusion": "failure", "url": "https://run/8",
+                      "createdAt": started, "updatedAt": started}]
+        self.jobs = [{"name": "Build", "conclusion": "failure", "steps": [{}]}]
+        timer()
+        self.now += timedelta(days=3)
+        timer()
+        self.assertEqual((len(self.dispatches), self.events), (1, [ReleaseRunFailed(MAIN, self.runs[0])]))
+
+    def test_a_run_still_going_is_not_refreshed(self):
+        built = (NOW - timedelta(days=90)).isoformat()
+        self.runs = [{"databaseId": 7, "status": "in_progress", "conclusion": "", "url": "u",
+                      "createdAt": built, "updatedAt": built}]
+        make_runner(self.root, self.events).timer(lambda runner: (runner.watch_release(MAIN),
+                                                                  runner.refresh_release(timedelta(days=60))))
+        self.assertEqual(self.dispatches, [])
 
     def kinds(self):
         return [type(notice) for notice in self.events]

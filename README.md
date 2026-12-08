@@ -27,7 +27,7 @@ The fork's checkout needs two remotes: `origin`, the fork, and `upstream`. Branc
 - **Conflicts.** git rerere replays recorded resolutions, and files the fork marks as regenerated (a lockfile, say) are rebuilt by a command instead of merged. Any other conflict stops the rebuild and stays checked out in its worktree. Resolve it and commit there, then rerun: the run continues from what you left, keeps every step it already finished, and rerere records the resolution for later rebuilds.
 - **Upstream releases.** The newest upstream tag that matches the fork's release pattern and contains the manifest's tag replaces it once `main` rebuilds on it cleanly. Otherwise `main` stays put, the fork is notified once, and the release is retried when a branch changes, or daily.
 - **Restack.** `rebase <tag>` moves every branch onto a new tag, stacked branches onto their rebased parents, drops branches upstream has merged, and pushes them all with `main`.
-- **Releases.** Each push to `main` can start a release workflow. fork-stack reruns jobs that got no runner or hit a GitHub server error, and notifies when the run fails or never starts.
+- **Releases.** Each push to `main` can start a release workflow. fork-stack reruns jobs that got no runner or hit a GitHub server error, and notifies when the run fails or never starts. For builds that expire, such as TestFlight's, `refresh_release` starts the workflow again on an unchanged `main` once its last successful run is old enough; the workflow needs a `workflow_dispatch` trigger and, per GitHub's docs, must exist on the repository's default branch.
 - **Failures.** A step that keeps failing notifies once it has failed for an hour, then daily.
 
 ## Using it from a fork's script

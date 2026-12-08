@@ -22,8 +22,14 @@ class Actions:
     def run(self, workflow, commit):
         """The newest run of workflow on commit, or None."""
         runs = json.loads(self.fork.capture("gh", "run", "list", "-R", self.repo, "-w", workflow, "--commit", commit,
-                                            "--limit", "1", "--json", "databaseId,status,conclusion,url"))
+                                            "--limit", "1",
+                                            "--json", "databaseId,status,conclusion,url,createdAt,updatedAt"))
         return runs[0] if runs else None
+
+    def dispatch(self, workflow, branch):
+        """Start workflow on branch, through its workflow_dispatch trigger. GitHub documents this for
+        workflows that exist on the default branch."""
+        self.fork.capture("gh", "workflow", "run", workflow, "-R", self.repo, "--ref", branch)
 
     def jobs(self, run):
         return json.loads(self.fork.capture("gh", "run", "view", run["databaseId"], "-R", self.repo,
