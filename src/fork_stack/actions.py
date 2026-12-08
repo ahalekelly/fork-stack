@@ -36,6 +36,12 @@ class Actions:
                                             "--status", "success", "--limit", "1", "--json", "updatedAt"))
         return runs[0] if runs else None
 
+    def has_active_run(self, workflow):
+        """Whether any run of workflow is waiting to start or in progress."""
+        return any(json.loads(self.fork.capture("gh", "run", "list", "-R", self.repo, "-w", workflow,
+                                               "--status", status, "--limit", "1", "--json", "databaseId"))
+                   for status in ("requested", "pending", "queued", "waiting", "in_progress"))
+
     def dispatch(self, workflow, ref):
         """Start workflow on a branch or tag through its workflow_dispatch trigger. GitHub documents
         this for workflows that exist on the default branch."""
