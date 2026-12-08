@@ -477,7 +477,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(self.origin("refs/tags/v1.1.0"), release)
         self.assertEqual(self.events, [])
 
-    def test_a_release_that_conflicts_holds_main_and_notifies_once(self):
+    def test_a_release_that_conflicts_holds_main_and_notifies_once_per_release(self):
         self.branch("feat/one", "v1.0.0", {"app.txt": "one\nTWO\nthree\n"})
         self.manifest("v1.0.0", "feat/one")
         self.update()
@@ -488,14 +488,15 @@ class ManifestTests(unittest.TestCase):
         self.write(self.upstream, {"later.txt": "l\n"}, "release", tag="v1.2.0")
         self.update()
         self.assertEqual((self.origin("main"), self.read_manifest()[0]), (main, "v1.0.0"))
+        reason = "merging feat/one conflicts in:\n- app.txt\n"
         self.assertEqual([(type(n), n.release, n.reason) for n in self.events],
-                         [(ReleaseHeld, "v1.1.0", "merging feat/one conflicts in:\n- app.txt\n")])
+                         [(ReleaseHeld, "v1.1.0", reason), (ReleaseHeld, "v1.2.0", reason)])
         self.git(self.work, "fetch", "--quiet", "upstream", "--tags")
         tip = self.branch("feat/one", "v1.2.0", {"app.txt": "one\nTWO zwei\nthree\n"})
         self.update()
         self.assertEqual(self.read_manifest()[0], "v1.2.0")
         self.assertEqual(self.git(self.root / "origin.git", "rev-parse", "main^2"), tip)
-        self.assertEqual(len(self.events), 1)
+        self.assertEqual(len(self.events), 2)
 
     def test_a_failed_push_holds_no_release(self):
         self.branch("feat/one", "v1.0.0", {"one.txt": "1\n"})

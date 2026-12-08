@@ -219,8 +219,8 @@ class Runner(Fork):
         main rebuilds there; returns whether it did. Releases older than base, when base is one,
         are not candidates. A release that conflicts with a branch or fails the rebuild's checks
         holds main on its base until the branches or the release change, or a day passes, and
-        notifies once per failure. Any other failure, a failed push say, holds nothing: it fails
-        the step, and the next run retries it."""
+        notifies once per release and failure. Any other failure, a failed push say, holds
+        nothing: it fails the step, and the next run retries it."""
         release = next((tag for tag in self.capture("git", "tag", "--contains", base, "--sort=-v:refname").split()
                         if self.release_tag.fullmatch(tag)), base)
         if release == base:
@@ -237,9 +237,10 @@ class Runner(Fork):
             except (Conflict, CheckFailed) as failure:
                 reason = (f"{failure.step} conflicts in:\n" + "".join(f"- {name}\n" for name in failure.files)
                           if isinstance(failure, Conflict) else f"the rebuild's checks fail: {failure}\n")
-                if held is None or held["reason"] != reason:
+                if held is None or (held["release"], held["reason"]) != (release, reason):
                     self.notify(ReleaseHeld(base, release, reason, failure if isinstance(failure, Conflict) else None))
-                self.state["held_release"] = {"inputs": inputs, "reason": reason, "at": now().isoformat()}
+                self.state["held_release"] = {"inputs": inputs, "release": release, "reason": reason,
+                                              "at": now().isoformat()}
                 self.save()
                 return False
             self.step = "push main"
