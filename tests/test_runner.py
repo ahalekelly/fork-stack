@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 from fork_stack import runner as runner_module
 from fork_stack.git import Conflict, read_manifest
-from fork_stack.runner import (DAY, HOUR, MainConflict, NoReleaseRun, ReleaseHeld, ReleaseRunFailed, Runner,
-                               StepFailing)
+from fork_stack.runner import (DAY, HOUR, CheckFailed, MainConflict, NoReleaseRun, ReleaseHeld, ReleaseRunFailed,
+                               Runner, StepFailing)
 
 NOW = datetime(2026, 9, 5, tzinfo=timezone.utc)
 MAIN = "a" * 40
@@ -296,7 +296,7 @@ class ManifestTests(unittest.TestCase):
         self.git(self.work, "rm", "--quiet", "sub/marker.txt")
         self.git(self.work, "commit", "--quiet", "-m", "drop marker")
         self.git(self.work, "push", "--quiet", "origin", "feat/one")
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaisesRegex(CheckFailed, "`test -f marker.txt` fails in sub"):
             self.update()
         self.assertEqual(self.origin("main"), main)
 
@@ -524,6 +524,19 @@ class ManifestTests(unittest.TestCase):
         self.write(self.upstream, {"later.txt": "l\n"}, "release", tag="v1.1.0")
         with patch.object(Runner, "remove", side_effect=OSError("cleanup failed")), self.assertRaises(OSError):
             self.update()
+        self.assertEqual(self.read_manifest()[0], "v1.1.0")
+
+    def test_a_git_failure_holds_no_release(self):
+        self.branch("feat/one", "v1.0.0", {"one.txt": "1\n"})
+        self.manifest("v1.0.0", "feat/one")
+        self.update()
+        self.write(self.upstream, {"later.txt": "l\n"}, "release", tag="v1.1.0")
+        with patch.object(Runner, "replay", side_effect=subprocess.CalledProcessError(128, "git")), \
+                self.assertRaises(subprocess.CalledProcessError):
+            self.update()
+        self.assertNotIn("held_release", json.loads((self.root / "state/state.json").read_text()))
+        self.assertEqual(self.events, [])
+        self.update()
         self.assertEqual(self.read_manifest()[0], "v1.1.0")
 
     def test_a_held_release_is_retried_daily_and_notifies_once(self):

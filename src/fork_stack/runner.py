@@ -24,6 +24,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -50,6 +51,10 @@ def now():
 
 def elapsed(at):
     return now() - datetime.fromisoformat(at)
+
+
+class CheckFailed(RuntimeError):
+    """A check command failed on an assembled main."""
 
 
 class Notice:
@@ -171,7 +176,8 @@ class Runner(Fork):
                     "it onto the tag, dropping the merge.")
         head = self.replay(worktree, base, tips)
         for directory, command in self.checks:
-            self.command(*command, cwd=Path(worktree) / directory)
+            if self.attempt(*command, cwd=Path(worktree) / directory).returncode:
+                raise CheckFailed(f"`{shlex.join(command)}` fails in {directory}")
         return head
 
     def push_main(self, base, *updates):
@@ -213,8 +219,8 @@ class Runner(Fork):
         main rebuilds there; returns whether it did. Releases older than base, when base is one,
         are not candidates. A release that conflicts with a branch or fails the rebuild's checks
         holds main on its base until the branches or the release change, or a day passes, and
-        notifies once per failure. A failed push holds nothing: it fails the step, and the next
-        run retries it."""
+        notifies once per failure. Any other failure, a failed push say, holds nothing: it fails
+        the step, and the next run retries it."""
         release = next((tag for tag in self.capture("git", "tag", "--contains", base, "--sort=-v:refname").split()
                         if self.release_tag.fullmatch(tag)), base)
         if release == base:
@@ -228,7 +234,7 @@ class Runner(Fork):
             try:
                 self.step = "rebuild main"
                 head = self.assemble(worktree, self.commit(release), tips)
-            except (Conflict, subprocess.CalledProcessError) as failure:
+            except (Conflict, CheckFailed) as failure:
                 reason = (f"{failure.step} conflicts in:\n" + "".join(f"- {name}\n" for name in failure.files)
                           if isinstance(failure, Conflict) else f"the rebuild's checks fail: {failure}\n")
                 if held is None or held["reason"] != reason:
