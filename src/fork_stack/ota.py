@@ -35,13 +35,13 @@ class Page:
         """Put the newest release's IPA, its manifest.plist, and an index.html in the directory,
         once per release."""
         runner.step = "publish phone build"
-        repo = runner.actions.repo
         tags = self.tags(runner)
         if not tags:
-            raise RuntimeError(f"{repo} has no {self.tag_prefix} release to publish yet")
+            return
         tag = max(tags, key=lambda tag: int(tag.rpartition("-")[2]))
         if runner.state.get("phone_page") == tag:
             return
+        repo = runner.actions.repo
         release = json.loads(runner.capture("gh", "release", "view", tag, "-R", repo, "--json", "assets"))
         ipa_name, = (asset["name"] for asset in release["assets"] if asset["name"].endswith(".ipa"))
         staging = runner.state_dir / "phone-page"

@@ -66,10 +66,12 @@ class PageTests(unittest.TestCase):
         self.page.publish(self.runner)
         self.assertEqual(self.downloads, ["ios-0.1.6-fork-0030", "ios-0.1.6-fork-0031"])
 
-    def test_a_fork_without_a_release_fails_with_a_clear_error(self):
+    def test_a_fork_without_a_release_does_not_publish(self):
         self.tags = []
-        with self.assertRaisesRegex(RuntimeError, "example/fork has no ios- release to publish yet"):
-            self.page.publish(self.runner)
+        self.page.publish(self.runner)
+        self.assertFalse(self.page.directory.exists())
+        self.assertEqual(self.runner.state, {})
+        self.assertEqual(self.downloads, [])
 
 
 if __name__ == "__main__":
