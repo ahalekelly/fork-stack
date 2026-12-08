@@ -564,6 +564,23 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual({ref: self.origin(ref) for ref in pushed}, pushed)
         self.assertFalse((self.root / "state/rebase").exists())
 
+    def test_main_moves_onto_the_newest_release_that_contains_its_tag(self):
+        tip = self.branch("feat/one", "v1.0.0", {"one.txt": "1\n"})
+        self.manifest("v1.0.0", "feat/one")
+        self.update()
+        main = self.origin("main")
+        # A release cut from a branch that never had v1.0.0.
+        self.git(self.upstream, "checkout", "--quiet", "--orphan", "other")
+        self.write(self.upstream, {"other.txt": "o\n"}, "other line", tag="v2.0.0")
+        self.update()
+        self.assertEqual((self.origin("main"), self.read_manifest()[0]), (main, "v1.0.0"))
+        self.git(self.upstream, "checkout", "--quiet", "main")
+        release = self.write(self.upstream, {"later.txt": "l\n"}, "release", tag="v1.1.0")
+        self.update()
+        self.assertEqual(self.read_manifest()[0], "v1.1.0")
+        self.assertEqual(self.git(self.root / "origin.git", "rev-parse", "main^1", "main^2").split(), [release, tip])
+        self.assertEqual(self.events, [])
+
 
 if __name__ == "__main__":
     unittest.main()

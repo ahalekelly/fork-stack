@@ -7,8 +7,8 @@ before a run sees it.
 
 - update_main rebuilds main when a manifest branch moved or the manifest changed. A conflict
   leaves main as it was and notifies, then waits a day or until a branch or the manifest changes.
-- advance moves main and the manifest onto the newest upstream release tag once it contains the
-  current tag and main rebuilds on it cleanly. Otherwise main stays on its tag and the conflict
+- advance moves main and the manifest onto the newest upstream release tag that contains the
+  current tag, once main rebuilds on it cleanly. Otherwise main stays on its tag and the conflict
   or failed check notifies once; the release is retried when the branches or the release change,
   or daily.
 - ship adds a branch to the end of the manifest and rebuilds main; rebase restacks every branch
@@ -209,14 +209,15 @@ class Runner(Fork):
         self.pushed()
 
     def advance(self, base, entries, tips):
-        """Move main and the manifest onto the newest upstream release, when it contains base and
-        main rebuilds there; returns whether it did. A release that conflicts with a branch or
-        fails the rebuild's checks holds main on its base until the branches or the release
-        change, or a day passes, and notifies once per failure. A failed push holds nothing: it
-        fails the step, and the next run retries it."""
-        release = next(tag for tag in self.capture("git", "tag", "--list", "--sort=-v:refname").split()
-                       if self.release_tag.fullmatch(tag))
-        if release == base or not self.is_ancestor(base, release):
+        """Move main and the manifest onto the newest upstream release that contains base, when
+        main rebuilds there; returns whether it did. Releases older than base, when base is one,
+        are not candidates. A release that conflicts with a branch or fails the rebuild's checks
+        holds main on its base until the branches or the release change, or a day passes, and
+        notifies once per failure. A failed push holds nothing: it fails the step, and the next
+        run retries it."""
+        release = next((tag for tag in self.capture("git", "tag", "--contains", base, "--sort=-v:refname").split()
+                        if self.release_tag.fullmatch(tag)), base)
+        if release == base:
             return False
         inputs = self.inputs(release, tips)
         held = self.state.get("held_release")
