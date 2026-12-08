@@ -19,14 +19,14 @@ class PageTests(unittest.TestCase):
         self.root = Path(folder.name)
         (self.root / "state").mkdir()
         self.tag = "ios-0.1.6-fork-0030"
+        self.tags = ["ios-0.1.6-fork-0009", self.tag, "ios-0.1.6-fork-0012"]
         self.downloads = []
 
         def capture(runner, *args, cwd=None):
             if args[:2] == ("gh", "api"):
                 self.assertEqual(args[2], "repos/example/fork/git/matching-refs/tags/ios-")
                 # GitHub's tag order says nothing about recency.
-                tags = ["ios-0.1.6-fork-0009", self.tag, "ios-0.1.6-fork-0012"]
-                return json.dumps([{"ref": f"refs/tags/{tag}"} for tag in tags])
+                return json.dumps([{"ref": f"refs/tags/{tag}"} for tag in self.tags])
             self.assertEqual(args[:4], ("gh", "release", "view", self.tag))
             return json.dumps({"assets": [{"name": f"App-{self.tag[4:]}.ipa"}]})
 
@@ -62,8 +62,14 @@ class PageTests(unittest.TestCase):
         self.assertEqual(manifest["assets"][0]["url"], "https://builds.example.com/App.ipa")
         self.assertIn(f"App {self.tag}, build 30", (page / "index.html").read_text())
         self.tag = "ios-0.1.6-fork-0031"
+        self.tags.append(self.tag)
         self.page.publish(self.runner)
         self.assertEqual(self.downloads, ["ios-0.1.6-fork-0030", "ios-0.1.6-fork-0031"])
+
+    def test_a_fork_without_a_release_fails_with_a_clear_error(self):
+        self.tags = []
+        with self.assertRaisesRegex(RuntimeError, "example/fork has no ios- release to publish yet"):
+            self.page.publish(self.runner)
 
 
 if __name__ == "__main__":

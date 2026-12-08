@@ -32,6 +32,8 @@ class Page:
         runner.step = "publish phone build"
         repo = runner.actions.repo
         refs = json.loads(runner.capture("gh", "api", f"repos/{repo}/git/matching-refs/tags/{self.tag_prefix}"))
+        if not refs:
+            raise RuntimeError(f"{repo} has no {self.tag_prefix} release to publish yet")
         tag = max((ref["ref"].removeprefix("refs/tags/") for ref in refs), key=lambda tag: int(tag.rpartition("-")[2]))
         if runner.state.get("phone_page") == tag:
             return
