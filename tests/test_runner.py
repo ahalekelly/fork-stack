@@ -517,6 +517,15 @@ class ManifestTests(unittest.TestCase):
         self.update()
         self.assertEqual((self.read_manifest()[0], self.events), ("v1.1.0", []))
 
+    def test_a_release_moves_the_manifest_before_cleanup(self):
+        self.branch("feat/one", "v1.0.0", {"one.txt": "1\n"})
+        self.manifest("v1.0.0", "feat/one")
+        self.update()
+        self.write(self.upstream, {"later.txt": "l\n"}, "release", tag="v1.1.0")
+        with patch.object(Runner, "remove", side_effect=OSError("cleanup failed")), self.assertRaises(OSError):
+            self.update()
+        self.assertEqual(self.read_manifest()[0], "v1.1.0")
+
     def test_a_held_release_is_retried_daily_and_notifies_once(self):
         self.branch("feat/one", "v1.0.0", {"one.txt": "1\n"})
         self.manifest("v1.0.0", "feat/one")
@@ -533,6 +542,27 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual((retried["reason"], retried["at"]), (held["reason"], self.clock.isoformat()))
         self.assertEqual([(type(n), n.release) for n in self.events], [(ReleaseHeld, "v1.1.0")])
         self.assertEqual(self.read_manifest()[0], "v1.0.0")
+
+    def test_rebase_writes_the_manifest_before_cleanup_and_a_rerun_after_a_lost_push_converges(self):
+        self.branch("feat/one", "v1.0.0", {"one.txt": "1\n"})
+        fix = self.branch("fix/upstreamed", "v1.0.0", {"fix.txt": "f\n"})
+        self.branch("feat/child", fix, {"child.txt": "c\n"})
+        self.manifest("v1.0.0", "feat/one", "fix/upstreamed", "feat/child fix/upstreamed")
+        self.update()
+        self.write(self.upstream, {"fix.txt": "f\n"}, "upstream fix", tag="v1.1.0")
+        expected = ("v1.1.0", [("feat/one", ["v1.1.0"]), ("feat/child", ["v1.1.0"])])
+        with patch.object(Runner, "remove", side_effect=OSError("cleanup failed")), self.assertRaises(OSError):
+            self.runner().rebase("v1.1.0")
+        self.assertEqual(self.read_manifest(), expected)
+        pushed = {ref: self.origin(ref) for ref in ("main", "feat/one", "fix/upstreamed", "feat/child")}
+        self.assertEqual(self.origin("feat/child^"), self.git(self.upstream, "rev-parse", "v1.1.0"))
+        # The push landed, but the command died before writing the manifest.
+        self.manifest("v1.0.0", "feat/one", "fix/upstreamed", "feat/child fix/upstreamed")
+        with redirect_stdout(io.StringIO()):
+            self.runner().rebase("v1.1.0")
+        self.assertEqual(self.read_manifest(), expected)
+        self.assertEqual({ref: self.origin(ref) for ref in pushed}, pushed)
+        self.assertFalse((self.root / "state/rebase").exists())
 
 
 if __name__ == "__main__":

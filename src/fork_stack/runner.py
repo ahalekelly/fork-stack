@@ -237,11 +237,11 @@ class Runner(Fork):
                 return False
             self.step = "push main"
             self.push_main(release, (MAIN, self.commit(f"origin/{MAIN}"), head))
+            write_manifest(self.manifest, release, entries)
+            self.state.pop("held_release", None)
+            self.pushed()
         finally:
             self.remove(worktree)
-        write_manifest(self.manifest, release, entries)
-        self.state.pop("held_release", None)
-        self.pushed()
         print(f"{MAIN} moved onto upstream {release}", file=sys.stderr)
         return True
 
@@ -354,7 +354,8 @@ class Runner(Fork):
 
         Branches left empty, because upstream merged them, leave the manifest, and their
         children take their parents. A conflict stays in the rebase worktree for a person
-        to resolve. Returns main.
+        to resolve. Returns main. After a push that landed without the manifest moving, a rerun
+        finds the branches already restacked and finishes the move.
         """
         with self.locked():
             self.log = self.state_dir / "rebase.log"
@@ -383,17 +384,17 @@ class Runner(Fork):
             head = self.assemble(worktree, base_commit, list(rebased.items()))
             self.push_main(new_base, *((branch, old[branch], tip) for branch, tip in rebased.items() if tip != old[branch]),
                            (MAIN, main, head))
-            self.remove(worktree)
-            self.pushed()
             parents = {}
             for branch, branch_parents in entries:
                 parents[branch] = list(dict.fromkeys(
                     grand for parent in branch_parents
                     for grand in (parents[parent] if parent in parents and parent not in rebased else [parent])))
             write_manifest(self.manifest, new_base, [(branch, parents[branch]) for branch in rebased])
+            self.pushed()
             for branch, _ in entries:
                 if branch not in rebased:
                     print(f"{branch} is empty on {new_base} and left the manifest")
+            self.remove(worktree)
             return head
 
     def timer(self, run):
