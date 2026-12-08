@@ -497,6 +497,43 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(self.git(self.root / "origin.git", "rev-parse", "main^2"), tip)
         self.assertEqual(len(self.events), 1)
 
+    def test_a_failed_push_holds_no_release(self):
+        self.branch("feat/one", "v1.0.0", {"one.txt": "1\n"})
+        self.manifest("v1.0.0", "feat/one")
+        self.update()
+        hook = self.root / "origin.git/hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.write(self.upstream, {"later.txt": "l\n"}, "release", tag="v1.1.0")
+        runner = self.runner()
+        runner.state = {}
+        runner.fetch()
+        with self.assertRaises(subprocess.CalledProcessError):
+            runner.update_main()
+        self.assertEqual(runner.step, "push main")
+        self.assertNotIn("held_release", runner.state)
+        self.assertFalse((self.root / "state/release").exists())
+        hook.unlink()
+        self.update()
+        self.assertEqual((self.read_manifest()[0], self.events), ("v1.1.0", []))
+
+    def test_a_held_release_is_retried_daily_and_notifies_once(self):
+        self.branch("feat/one", "v1.0.0", {"one.txt": "1\n"})
+        self.manifest("v1.0.0", "feat/one")
+        self.update()
+        self.git(self.upstream, "rm", "--quiet", "sub/marker.txt")
+        self.git(self.upstream, "commit", "--quiet", "-m", "release")
+        self.git(self.upstream, "tag", "v1.1.0")
+        held = self.update().state["held_release"]
+        self.assertIn("the rebuild's checks fail", held["reason"])
+        self.clock += HOUR
+        self.assertEqual(self.update().state["held_release"], held)
+        self.clock += DAY
+        retried = self.update().state["held_release"]
+        self.assertEqual((retried["reason"], retried["at"]), (held["reason"], self.clock.isoformat()))
+        self.assertEqual([(type(n), n.release) for n in self.events], [(ReleaseHeld, "v1.1.0")])
+        self.assertEqual(self.read_manifest()[0], "v1.0.0")
+
 
 if __name__ == "__main__":
     unittest.main()

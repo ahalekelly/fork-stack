@@ -9,7 +9,8 @@ before a run sees it.
   leaves main as it was and notifies, then waits a day or until a branch or the manifest changes.
 - advance moves main and the manifest onto the newest upstream release tag once it contains the
   current tag and main rebuilds on it cleanly. Otherwise main stays on its tag and the conflict
-  or failed check notifies once, until the branches or the release change.
+  or failed check notifies once; the release is retried when the branches or the release change,
+  or daily.
 - ship adds a branch to the end of the manifest and rebuilds main; rebase restacks every branch
   onto a new tag, drops the ones left empty, and pushes them with main.
 - watch_release notifies once when main's release run fails, or when none starts within an hour.
@@ -211,26 +212,31 @@ class Runner(Fork):
         """Move main and the manifest onto the newest upstream release, when it contains base and
         main rebuilds there; returns whether it did. A release that conflicts with a branch or
         fails the rebuild's checks holds main on its base until the branches or the release
-        change, and notifies once per failure."""
+        change, or a day passes, and notifies once per failure. A failed push holds nothing: it
+        fails the step, and the next run retries it."""
         release = next(tag for tag in self.capture("git", "tag", "--list", "--sort=-v:refname").split()
                        if self.release_tag.fullmatch(tag))
         if release == base or not self.is_ancestor(base, release):
             return False
         inputs = self.inputs(release, tips)
         held = self.state.get("held_release")
-        if held is not None and held["inputs"] == inputs:
+        if held is not None and held["inputs"] == inputs and elapsed(held["at"]) < DAY:
             return False
         worktree = self.state_dir / "release"
         try:
-            self.rebuild(worktree, release, tips)
-        except (Conflict, subprocess.CalledProcessError) as failure:
-            reason = (f"{failure.step} conflicts in:\n" + "".join(f"- {name}\n" for name in failure.files)
-                      if isinstance(failure, Conflict) else f"the rebuild's checks fail: {failure}\n")
-            if held is None or held["reason"] != reason:
-                self.notify(ReleaseHeld(base, release, reason, failure if isinstance(failure, Conflict) else None))
-            self.state["held_release"] = {"inputs": inputs, "reason": reason}
-            self.save()
-            return False
+            try:
+                self.step = "rebuild main"
+                head = self.assemble(worktree, self.commit(release), tips)
+            except (Conflict, subprocess.CalledProcessError) as failure:
+                reason = (f"{failure.step} conflicts in:\n" + "".join(f"- {name}\n" for name in failure.files)
+                          if isinstance(failure, Conflict) else f"the rebuild's checks fail: {failure}\n")
+                if held is None or held["reason"] != reason:
+                    self.notify(ReleaseHeld(base, release, reason, failure if isinstance(failure, Conflict) else None))
+                self.state["held_release"] = {"inputs": inputs, "reason": reason, "at": now().isoformat()}
+                self.save()
+                return False
+            self.step = "push main"
+            self.push_main(release, (MAIN, self.commit(f"origin/{MAIN}"), head))
         finally:
             self.remove(worktree)
         write_manifest(self.manifest, release, entries)
