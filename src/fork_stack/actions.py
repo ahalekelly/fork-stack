@@ -26,9 +26,15 @@ class Actions:
         return runs[0] if runs else None
 
     def recent(self, workflow):
-        """Workflow's 20 newest runs, newest first, with createdAt and updatedAt."""
+        """Workflow's 20 newest runs, newest first, with createdAt."""
         return json.loads(self.fork.capture("gh", "run", "list", "-R", self.repo, "-w", workflow, "--limit", "20",
-                                            "--json", "databaseId,status,conclusion,url,createdAt,updatedAt"))
+                                            "--json", "databaseId,status,conclusion,url,createdAt"))
+
+    def latest_success(self, workflow):
+        """The newest successful run of workflow, or None, with its completion time."""
+        runs = json.loads(self.fork.capture("gh", "run", "list", "-R", self.repo, "-w", workflow,
+                                            "--status", "success", "--limit", "1", "--json", "updatedAt"))
+        return runs[0] if runs else None
 
     def dispatch(self, workflow, ref):
         """Start workflow on a branch or tag through its workflow_dispatch trigger. GitHub documents

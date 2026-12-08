@@ -26,15 +26,20 @@ class Page:
     icon: str
     tag_prefix: str
 
+    def tags(self, runner):
+        refs = json.loads(runner.capture(
+            "gh", "api", f"repos/{runner.actions.repo}/git/matching-refs/tags/{self.tag_prefix}"))
+        return [ref["ref"].removeprefix("refs/tags/") for ref in refs]
+
     def publish(self, runner):
         """Put the newest release's IPA, its manifest.plist, and an index.html in the directory,
         once per release."""
         runner.step = "publish phone build"
         repo = runner.actions.repo
-        refs = json.loads(runner.capture("gh", "api", f"repos/{repo}/git/matching-refs/tags/{self.tag_prefix}"))
-        if not refs:
+        tags = self.tags(runner)
+        if not tags:
             raise RuntimeError(f"{repo} has no {self.tag_prefix} release to publish yet")
-        tag = max((ref["ref"].removeprefix("refs/tags/") for ref in refs), key=lambda tag: int(tag.rpartition("-")[2]))
+        tag = max(tags, key=lambda tag: int(tag.rpartition("-")[2]))
         if runner.state.get("phone_page") == tag:
             return
         release = json.loads(runner.capture("gh", "release", "view", tag, "-R", repo, "--json", "assets"))
