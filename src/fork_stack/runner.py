@@ -14,7 +14,8 @@ before a run sees it.
 - ship adds a branch to the end of the manifest and rebuilds main; rebase restacks every branch
   onto a new tag, drops the ones left empty, and pushes them with main.
 - watch_release notifies once when main's release run fails, or when none starts within an hour.
-- refresh_release starts a release run on an unchanged main whose builds would otherwise expire.
+- watch_workflow does the same for a workflow a release run or a person starts, rerunning jobs that
+  got no runner or hit a GitHub server error.
 - timer runs a fork's timer steps, notifying about a step that has failed for an hour, then daily.
 
 Each rebuilt main passes the fork's checks in its worktree before it is force-pushed. The fork
@@ -42,6 +43,9 @@ from fork_stack.git import Conflict, Fork, read_manifest, write_manifest
 MAIN = "main"
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
+# How long a watched workflow's jobs may go without a runner before it reports; a retired runner
+# label looks just like a shortage. GitHub allows 50 attempts, about 16 hours of reruns.
+STARVED_LIMIT = timedelta(hours=12)
 # Upstream for its tags; every origin branch, since the manifest may name any of them.
 FETCHES = (("upstream", "--tags"), ("--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"))
 
@@ -89,6 +93,14 @@ class ReleaseRunFailed(Notice):
 class NoReleaseRun(Notice):
     """No release run has started for main within an hour of first seeing it."""
     main: str
+
+
+@dataclass(frozen=True)
+class WorkflowFailed(Notice):
+    """A watched workflow's newest run failed; starved when no runner took its jobs for STARVED_LIMIT."""
+    workflow: str
+    run: dict
+    starved: bool
 
 
 @dataclass(frozen=True)
@@ -301,17 +313,13 @@ class Runner(Fork):
         return True
 
     def watch_release(self, main):
-        """Notify once when main's release run fails, or none starts within an hour of first seeing main.
-        After refresh_release starts a run, older runs no longer count."""
+        """Notify once when main's release run fails, or none starts within an hour of first seeing main."""
         if self.state.get("release_checked") == main:
             return
         if self.state.get("main_seen", {}).get("commit") != main:
             self.state["main_seen"] = {"commit": main, "at": now().isoformat()}
             self.save()
         run = self.release_run(main)
-        refreshed = self.state.get("release_refreshed")
-        if run and refreshed and datetime.fromisoformat(run["createdAt"]) < datetime.fromisoformat(refreshed):
-            run = None
         if run:
             if run["status"] != "completed" or self.retried(run, main):
                 return
@@ -324,22 +332,26 @@ class Runner(Fork):
         self.state["release_checked"] = main
         self.save()
 
-    def refresh_release(self, age):
-        """Start another release run on main when its release run succeeded longer than age ago, for
-        builds that expire. Waits for watch_release to settle main's run, then reports the run it
-        starts through it; a failed run stays failed until a person acts on its notice."""
-        self.step = "refresh release"
-        main = self.commit(f"origin/{MAIN}")
-        if self.state.get("release_checked") != main:
+    def watch_workflow(self, workflow, step):
+        """Rerun the jobs that got no runner in workflow's newest run, and those that hit a GitHub
+        server error, up to three attempts, and notify once when that run fails otherwise or has
+        starved for STARVED_LIMIT. For workflows a release run or a person starts, so no command
+        waits for them; runs that skip every job don't count."""
+        self.step = step
+        run = next((run for run in self.actions.recent(workflow) if run["conclusion"] != "skipped"), None)
+        checked = self.state.setdefault("app_release_checked", {})
+        if not run or run["status"] != "completed" or checked.get(workflow) == run["databaseId"]:
             return
-        run = self.release_run(main)
-        if run is None or run["conclusion"] != "success" or elapsed(run["updatedAt"]) < age:
+        starved = self.actions.starved(run)
+        if starved and now() - datetime.fromisoformat(run["createdAt"]) < STARVED_LIMIT:
+            self.actions.rerun(run, "No runner took some jobs")
             return
-        print(f"{MAIN}'s {self.release_workflow} run finished at {run['updatedAt']}; starting another", file=sys.stderr)
-        self.state["release_refreshed"] = now().isoformat()
-        self.actions.dispatch(self.release_workflow, MAIN)
-        self.state.pop("release_checked")
-        self.state.pop("main_seen")
+        if not starved and self.actions.server_error(run) and self.actions.attempt(run) < 3:
+            self.actions.rerun(run, "GitHub returned a server error")
+            return
+        if run["conclusion"] == "failure":
+            self.notify(WorkflowFailed(workflow, run, starved))
+        checked[workflow] = run["databaseId"]
         self.save()
 
     def ship(self, branch=None, *parents):

@@ -13,7 +13,7 @@ from unittest.mock import patch
 from fork_stack import runner as runner_module
 from fork_stack.git import Conflict, read_manifest
 from fork_stack.runner import (DAY, HOUR, CheckFailed, MainConflict, NoReleaseRun, ReleaseHeld, ReleaseRunFailed,
-                               Runner, StepFailing)
+                               Runner, StepFailing, WorkflowFailed)
 
 NOW = datetime(2026, 9, 5, tzinfo=timezone.utc)
 MAIN = "a" * 40
@@ -47,15 +47,12 @@ class TimerTests(unittest.TestCase):
         self.attempt = 1
         self.reruns = []
 
-        self.dispatches = []
+        self.app_runs = []
 
         def capture(runner, *args, cwd=None):
-            if args[:3] == ("gh", "workflow", "run"):
-                self.dispatches.append(args)
-                return ""
             if args[:3] == ("gh", "run", "list"):
                 self.check("release run")
-                return json.dumps(self.runs)
+                return json.dumps(self.runs if args[args.index("-w") + 1] == "Release" else self.app_runs)
             if args[:3] == ("gh", "run", "view"):
                 return json.dumps({"jobs": self.jobs})
             if args[:2] == ("gh", "api") and args[2].startswith("repos/example/fork/actions/runs/"):
@@ -97,40 +94,33 @@ class TimerTests(unittest.TestCase):
 
         return make_runner(self.root, self.events).timer(run)
 
-    def test_an_old_release_is_refreshed_once_and_the_new_run_reported(self):
-        def run(runner):
-            runner.watch_release(runner.commit("origin/main"))
-            runner.refresh_release(timedelta(days=60))
+    def watch(self, after=timedelta()):
+        self.now += after
+        return make_runner(self.root, self.events).timer(lambda runner: runner.watch_workflow("Build", "build run"))
 
-        timer = lambda: make_runner(self.root, self.events).timer(run)
-        built = (NOW - timedelta(days=59)).isoformat()
-        self.runs = [{"databaseId": 7, "status": "completed", "conclusion": "success", "url": "u",
-                      "createdAt": built, "updatedAt": built}]
-        timer()
-        self.assertEqual(self.dispatches, [])
-        self.now += timedelta(days=2)
-        timer()
-        self.assertEqual(self.dispatches, [("gh", "workflow", "run", "Release", "-R", "example/fork", "--ref", "main")])
-        # Until GitHub lists the dispatched run, the old one does not count.
-        self.now += timedelta(minutes=10)
-        timer()
-        self.assertEqual((len(self.dispatches), self.events, self.state().get("release_checked")), (1, [], None))
-        started = self.now.isoformat()
-        self.runs = [{"databaseId": 8, "status": "completed", "conclusion": "failure", "url": "https://run/8",
-                      "createdAt": started, "updatedAt": started}]
+    def test_a_watched_workflow_reruns_jobs_no_runner_took_for_twelve_hours_then_reports_once(self):
+        self.app_runs = [
+            {"databaseId": 10, "status": "completed", "conclusion": "skipped", "url": "https://run/10",
+             "createdAt": NOW.isoformat()},
+            {"databaseId": 9, "status": "completed", "conclusion": "failure", "url": "https://run/9",
+             "createdAt": NOW.isoformat()}]
+        self.jobs = [{"name": "iPhone", "conclusion": "cancelled", "steps": []},
+                     {"name": "Publish", "conclusion": "skipped", "steps": []}]
+        self.watch()
+        self.attempt = 30
+        self.watch(timedelta(hours=11))
+        self.assertEqual((self.reruns, self.events), ([("gh", "run", "rerun", 9, "-R", "example/fork", "--failed")] * 2, []))
+        self.watch(timedelta(hours=1))
+        self.watch()
+        self.assertEqual((len(self.reruns), self.events), (2, [WorkflowFailed("Build", self.app_runs[1], True)]))
+
+    def test_a_watched_workflow_that_fails_otherwise_reports_once_without_a_rerun(self):
+        self.app_runs = [{"databaseId": 11, "status": "completed", "conclusion": "failure", "url": "https://run/11",
+                          "createdAt": NOW.isoformat()}]
         self.jobs = [{"name": "Build", "conclusion": "failure", "steps": [{}]}]
-        timer()
-        self.now += timedelta(days=3)
-        timer()
-        self.assertEqual((len(self.dispatches), self.events), (1, [ReleaseRunFailed(MAIN, self.runs[0])]))
-
-    def test_a_run_still_going_is_not_refreshed(self):
-        built = (NOW - timedelta(days=90)).isoformat()
-        self.runs = [{"databaseId": 7, "status": "in_progress", "conclusion": "", "url": "u",
-                      "createdAt": built, "updatedAt": built}]
-        make_runner(self.root, self.events).timer(lambda runner: (runner.watch_release(MAIN),
-                                                                  runner.refresh_release(timedelta(days=60))))
-        self.assertEqual(self.dispatches, [])
+        self.watch()
+        self.watch()
+        self.assertEqual((self.reruns, self.events), ([], [WorkflowFailed("Build", self.app_runs[0], False)]))
 
     def kinds(self):
         return [type(notice) for notice in self.events]
