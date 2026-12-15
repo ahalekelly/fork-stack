@@ -43,7 +43,7 @@ from fork_stack.git import Conflict, Fork, read_manifest, write_manifest
 MAIN = "main"
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
-# How long a watched workflow's jobs may go without a runner before it reports; a retired runner
+# How long the timer reruns jobs that get no runner before it reports them; a retired runner
 # label looks just like a shortage. GitHub allows 50 attempts, about 16 hours of reruns.
 STARVED_LIMIT = timedelta(hours=12)
 # Upstream for its tags; every origin branch, since the manifest may name any of them.
@@ -312,8 +312,18 @@ class Runner(Fork):
             self.actions.rerun(run, reason)
         return True
 
+    def rerun_starved(self, run, main):
+        """Whether a finished run on main starved within STARVED_LIMIT, so a rerun or a newer main's
+        run has its release."""
+        if not self.actions.starved(run) or elapsed(run["createdAt"]) >= STARVED_LIMIT:
+            return False
+        if self.remote_main() == main:
+            self.actions.rerun(run, "No runner took some jobs")
+        return True
+
     def watch_release(self, main):
-        """Notify once when main's release run fails, or none starts within an hour of first seeing main."""
+        """Rerun the jobs that got no runner in main's release run until STARVED_LIMIT, and notify once
+        when that run fails, or none starts within an hour of first seeing main."""
         if self.state.get("release_checked") == main:
             return
         if self.state.get("main_seen", {}).get("commit") != main:
@@ -321,7 +331,7 @@ class Runner(Fork):
             self.save()
         run = self.release_run(main)
         if run:
-            if run["status"] != "completed" or self.retried(run, main):
+            if run["status"] != "completed" or self.rerun_starved(run, main) or self.retried(run, main):
                 return
             if run["conclusion"] != "success":
                 self.notify(ReleaseRunFailed(main, run))

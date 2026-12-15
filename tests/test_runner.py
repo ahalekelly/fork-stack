@@ -154,8 +154,9 @@ class TimerTests(unittest.TestCase):
         self.run_timer()
         self.assertEqual(self.kinds(), [ReleaseRunFailed])
 
-    def test_jobs_no_runner_took_rerun_unless_main_moved(self):
-        self.runs = [{"databaseId": 7, "status": "completed", "conclusion": "failure", "url": "u"}]
+    def test_jobs_no_runner_took_rerun_for_twelve_hours_unless_main_moved(self):
+        self.runs = [{"databaseId": 7, "status": "completed", "conclusion": "failure", "url": "u",
+                      "createdAt": NOW.isoformat()}]
         self.jobs = [{"name": "Build macOS arm64", "conclusion": "cancelled", "steps": []},
                      {"name": "Publish release", "conclusion": "skipped", "steps": []}]
         self.remote_main = "b" * 40
@@ -165,9 +166,11 @@ class TimerTests(unittest.TestCase):
         self.run_timer()
         self.assertEqual(self.reruns, [("gh", "run", "rerun", 7, "-R", "example/fork", "--failed")])
         self.assertEqual(self.events, [])
-        self.attempt = 3
-        self.run_timer()
-        self.assertEqual((len(self.reruns), self.kinds()), (1, [ReleaseRunFailed]))
+        self.attempt = 30
+        self.run_timer(timedelta(hours=11))
+        self.assertEqual((len(self.reruns), self.events), (2, []))
+        self.run_timer(timedelta(hours=1))
+        self.assertEqual((len(self.reruns), self.kinds()), (2, [ReleaseRunFailed]))
 
     def test_missing_run_reports_after_an_hour(self):
         self.runs = []

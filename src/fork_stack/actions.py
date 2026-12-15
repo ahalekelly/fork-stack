@@ -20,9 +20,9 @@ class Actions:
         self.fork, self.repo = fork, repo
 
     def run(self, workflow, commit):
-        """The newest run of workflow on commit, or None."""
+        """The newest run of workflow on commit, or None, with createdAt."""
         runs = json.loads(self.fork.capture("gh", "run", "list", "-R", self.repo, "-w", workflow, "--commit", commit,
-                                            "--limit", "1", "--json", "databaseId,status,conclusion,url"))
+                                            "--limit", "1", "--json", "databaseId,status,conclusion,url,createdAt"))
         return runs[0] if runs else None
 
     def recent(self, workflow):
